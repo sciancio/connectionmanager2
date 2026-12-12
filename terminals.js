@@ -454,3 +454,5 @@ TerminixCommand.prototype = {
     },
 
 }
+
+export { TerminalCommand };
