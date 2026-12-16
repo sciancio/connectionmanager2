@@ -1,5 +1,5 @@
-//   ConnectionManager 3 - Simple GUI app for Gnome 3 that provides a menu 
-//   for initiating SSH/Telnet/Custom Apps connections. 
+//   ConnectionManager 3 - Simple GUI app for Gnome 3 that provides a menu
+//   for initiating SSH/Telnet/Custom Apps connections.
 //   Copyright (C) 2011  Stefano Ciancio
 //
 //   This library is free software; you can redistribute it and/or
@@ -16,441 +16,270 @@
 //   License along with this library; if not, write to the Free Software
 //   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
-// Supported terminals. This terminal list must match as in connmgr.py
-const TERMINALS = new Array(
-    "gnome-terminal", "terminator", "guake", "tmux",
-    "urxvt", "urxvt256c", "lilyterm", "mate-terminal", "xfce4-terminal", "terminix");
+import GLib from 'gi://GLib';
 
+// Quote a single word for /bin/sh.
+const q = s => GLib.shell_quote(String(s ?? ''));
 
-// ******************************************************
-// Base Command Class
-// ******************************************************
-export function TerminalCommand(terminal) {
+// Leading environment assignments of a host entry, e.g.
+//   TERM="xterm" LANG="C" -p 2222 user@host
+const ENV_PREFIX = /^((?:\w+="(?:\\"|[^"])*"\s+)*)(.*)$/s;
 
-    switch (terminal) {
-        case 0:
-            this.resClass = new GnomeTerminalCommand(terminal);
-            break;
-        case 1:
-            this.resClass = new TerminatorCommand(terminal);
-            break;
-        case 2:
-            this.resClass = new GuakeCommand(terminal);
-            break;
-        case 3:
-            this.resClass = new TMuxCommand(terminal);
-            break;
-        case 4:
-            this.resClass = new URXVTCommand(terminal);
-            break;
-        case 5:
-            this.resClass = new URXVT256cCommand(terminal);
-            break;
-        case 6:
-            this.resClass = new LilyTermCommand(terminal);
-            break;
-        case 7:
-            this.resClass = new TerminixCommand(terminal);
-            break;
-        default:
-            this.resClass = new GnomeTerminalCommand(terminal);
-            break;
-    }
-
-    return this._init(terminal);
+/**
+ * Split a host entry into its environment prefix and the remaining
+ * protocol arguments. Both parts are shell fragments written by the user
+ * and are intentionally not quoted.
+ *
+ * @param {string} host
+ * @returns {[string, string]}
+ */
+function splitHost(host) {
+    const [, env, args] = (host ?? '').match(ENV_PREFIX);
+    return [env.trim(), args.trim()];
 }
 
-TerminalCommand.prototype = {
+/**
+ * The shell command that runs inside the terminal for a child entry,
+ * or null if the entry is an app that does not run in a terminal.
+ *
+ * @param {object} child
+ * @returns {string|null}
+ */
+function innerCommand(child) {
+    if (child.Type === '__item__') {
+        const [env, args] = splitHost(child.Host);
+        return [env, child.Protocol, args].filter(Boolean).join(' ');
+    }
+    if (child.Type === '__app__' && child.Protocol === 'True')
+        return child.Host;
+    return null;
+}
 
-    _init: function(terminal) {
+// ******************************************************
+// Base class
+// ******************************************************
+class Terminal {
+    constructor(binary) {
+        this.binary = binary;
+    }
 
-        this.resClass = this.resClass || null;
-        this.terminal = terminal;
-        this.cmdTerm = TERMINALS[terminal];
-        this.child = null;
+    get supportsWindows() {
+        return true;
+    }
 
-        this.resetEnv();
-        return this.resClass;
-    },
-
-    // Reset all variable
-    resetEnv: function() {
-        this.command = '';
-        this.sshparams = '';
-        this.sshparams_noenv = '';
-    },
-
-    // Get parameters from command line
-    _setParams: function() {
-            this.sshparams = this.child.Host.match(/^((?:\w+="(?:\\"|[^"])*" +)*)/g)[0];
-            this.sshparams_noenv = this.child.Host.match(/^(?:\w+="(?:\\"|[^"])*" +)*(.*)$/)[1];
-    },
-
-    // Set a new child
-    setChild: function (child) {
-        this.child = child;
-    },
-
-    get_terminal: function () {
-        return this.cmdTerm;
-    },
-
-    supportWindows: function () {
-        if (!this.createCmd()) return false; else return true;
-    },
-    supportTabs: function () {
-        if (!this.createTabCmd()[0]) return false; else return true;
-    },
-
-
-    // Overload these methods for any new terminal
-
-    createCmd: function () {
+    get supportsTabs() {
         return false;
-    },
-    createTabCmd: function () {
-        return [false, false];
-    },
-
-}
-
-
-// ******************************************************
-// Gnome Terminal class derived from base class
-// ******************************************************
-function GnomeTerminalCommand(terminal) {
-    this._init(terminal);
-}
-
-GnomeTerminalCommand.prototype = {
-    __proto__: TerminalCommand.prototype,
-
-    createCmd: function () {
-
-        if (this.child.Type == '__item__') {
-            this._setParams();
-
-            this.command += this.cmdTerm;
-
-            if (this.sshparams && this.sshparams.length > 0) {
-                this.command = this.sshparams + ' ' + this.command + ' --disable-factory';
-            }
-
-            if (this.child.Profile && this.child.Profile.length > 0) {
-                this.command += ' --window-with-profile=' + JSON.stringify(this.child.Profile);
-            }
-
-            this.command += ' --title=' + JSON.stringify(this.child.Name);
-            this.command += ' -e ' + JSON.stringify("sh -c " + JSON.stringify(this.child.Protocol + " " + this.sshparams_noenv));
-
-            this.command = 'sh -c ' + JSON.stringify(this.command);
-
-        }
-
-        if (this.child.Type == '__app__') {
-
-            if (this.child.Protocol == 'True') {
-                this.command += this.cmdTerm + ' --title=' + JSON.stringify(this.child.Name) + ' -e ';
-                this.command += JSON.stringify(this.child.Host);
-            } else {
-                this.command += this.child.Host;
-            }
-        }
-
-        return this.command;
-    },
-
-    createTabCmd: function () {
-
-        if (this.child.Type == '__item__') {
-            this._setParams();
-
-            this.command += ' ';
-
-            if (this.child.Profile && this.child.Profile.length > 0) {
-                this.command += ' --tab-with-profile=' + JSON.stringify(this.child.Profile);
-            }
-            else
-            {
-                this.command = ' --tab ';
-            }
-
-            this.command += ' --title=' + JSON.stringify(this.child.Name);
-            this.command += ' -e ' + JSON.stringify("sh -c " + JSON.stringify(this.child.Protocol + " " + this.sshparams_noenv));
-        }
-
-        if (this.child.Type == '__app__') {
-
-            // Ignore "execute in a shell" when open all as tabs
-            this.command += ' --tab --title=' + JSON.stringify(this.child.Name) + ' -e ';
-            this.command += JSON.stringify(this.child.Host);
-        }
-
-        return [this.command, this.sshparams];
     }
 
-}
+    /**
+     * Shell command (for sh -c) that opens the entry in its own window,
+     * or runs the app directly.
+     *
+     * @param {object} child
+     * @returns {string}
+     */
+    createCmd(child) {
+        const inner = innerCommand(child);
+        if (inner === null)
+            return child.Host;
+        return this._windowCmd(child, inner);
+    }
 
-// ******************************************************
-// Terminator class derived from base class
-// ******************************************************
-function TerminatorCommand(terminal) {
-    this._init(terminal);
-}
+    /**
+     * Arguments that add the entry as a tab to a single terminal
+     * invocation (see createTabsCmd), or null if tabs are unsupported.
+     *
+     * @param {object} child
+     * @returns {string|null}
+     */
+    createTabArgs(child) {
+        if (!this.supportsTabs)
+            return null;
+        // "Execute in a shell" is ignored when opening all as tabs:
+        // apps are always opened in a tab.
+        const inner = innerCommand(child) ?? child.Host;
+        return this._tabArgs(child, inner);
+    }
 
-TerminatorCommand.prototype = {
-    __proto__: TerminalCommand.prototype,
+    /**
+     * @param {string[]} tabArgs - results of createTabArgs
+     * @returns {string}
+     */
+    createTabsCmd(tabArgs) {
+        return [this.binary, ...tabArgs].join(' ');
+    }
 
-    createCmd: function () {
+    // Overload these for every terminal
+    _windowCmd(_child, _inner) {
+        throw new Error('not implemented');
+    }
 
-        if (this.child.Type == '__item__') {
-            this._setParams();
+    _tabArgs(_child, _inner) {
+        return null;
+    }
 
-            this.command += this.cmdTerm;
-
-            if (this.sshparams && this.sshparams.length > 0) {
-                this.command = this.sshparams + ' ' + this.command;
-            }
-
-            if (this.child.Profile && this.child.Profile.length > 0) {
-                this.command += ' --profile=' + JSON.stringify(this.child.Profile);
-            }
-
-            this.command += ' --title=' + JSON.stringify(this.child.Name);
-            this.command += ' -e ' + JSON.stringify("sh -c " + JSON.stringify(this.child.Protocol + " " + this.sshparams_noenv));
-
-            this.command = 'sh -c ' + JSON.stringify(this.command);
-
-        }
-
-        if (this.child.Type == '__app__') {
-
-            if (this.child.Protocol == 'True') {
-                this.command += this.cmdTerm + ' --title=' + JSON.stringify(this.child.Name) + ' -e ';
-                this.command += JSON.stringify(this.child.Host);
-            } else {
-                this.command += this.child.Host;
-            }
-        }
-
-        return this.command;
+    _profile(child) {
+        return child.Type === '__item__' && child.Profile ? child.Profile : null;
     }
 }
 
 // ******************************************************
-// Guake class derived from base class
+// GNOME Terminal
 // ******************************************************
-function GuakeCommand(terminal) {
-    this._init(terminal);
-}
-
-GuakeCommand.prototype = {
-    __proto__: TerminalCommand.prototype,
-
-    createCmd: function () {
-
-        if (this.child.Type == '__item__') {
-            this._setParams();
-
-            this.command += this.cmdTerm;
-
-            this.command += ' --new-tab=' + JSON.stringify(this.child.Name);
-            this.command += ' --rename-current-tab=' + JSON.stringify(this.child.Name);
-            this.command += ' -e ' + JSON.stringify(this.sshparams +" sh -c " + JSON.stringify(this.child.Protocol + " " + this.sshparams_noenv));
-
-        }
-
-        if (this.child.Type == '__app__') {
-
-            if (this.child.Protocol == 'True') {
-                this.command += this.cmdTerm + '  --rename-current-tab=' + JSON.stringify(this.child.Name)  + ' --new-tab=' + JSON.stringify(this.child.Name) + ' -e ';
-                this.command += JSON.stringify(this.child.Host);
-            } else {
-                this.command += this.child.Host;
-            }
-        }
-
-        return this.command;
+class GnomeTerminal extends Terminal {
+    get supportsTabs() {
+        return true;
     }
 
-}
-
-// ******************************************************
-// TMux class derived from base class
-// ******************************************************
-function TMuxCommand(terminal) {
-    this._init(terminal);
-}
-
-TMuxCommand.prototype = {
-    __proto__: TerminalCommand.prototype,
-
-    createCmd: function () {
-
-        if (this.child.Type == '__item__') {
-            this._setParams();
-
-            this.command += this.cmdTerm;
-            this.command += ' new-window -n ' + JSON.stringify(this.child.Name);
-            this.command += ' ' + JSON.stringify(this.sshparams + this.child.Protocol + " " + this.sshparams_noenv);
-        }
-
-        if (this.child.Type == '__app__') {
-
-            if (this.child.Protocol == 'True') {
-                this.command += this.cmdTerm + ' new-window -n ' + JSON.stringify(this.child.Name);
-                this.command += ' ' + JSON.stringify(this.child.Host);
-            } else {
-                this.command += this.child.Host;
-            }
-        }
-
-        return this.command;
+    _windowCmd(child, inner) {
+        const profile = this._profile(child);
+        return [
+            this.binary,
+            '--window',
+            profile ? `--profile=${q(profile)}` : '',
+            `--title=${q(child.Name)}`,
+            '--', 'sh', '-c', q(inner),
+        ].filter(Boolean).join(' ');
     }
 
+    // "--" can only be used once, so tabs use the deprecated but still
+    // supported -e option, which takes a single command string.
+    _tabArgs(child, inner) {
+        const profile = this._profile(child);
+        return [
+            '--tab',
+            profile ? `--profile=${q(profile)}` : '',
+            `--title=${q(child.Name)}`,
+            '-e', q(`sh -c ${q(inner)}`),
+        ].filter(Boolean).join(' ');
+    }
 }
 
 // ******************************************************
-// URXVT class derived from base class
-// No tabs support from command line
+// MATE Terminal
 // ******************************************************
-function URXVTCommand(terminal) {
-    this._init(terminal);
-}
-
-URXVTCommand.prototype = {
-    __proto__: TerminalCommand.prototype,
-
-    createCmd: function () {
-
-        if (this.child.Type == '__item__') {
-            this._setParams();
-
-            this.command += this.cmdTerm;
-
-            if (this.sshparams && this.sshparams.length > 0) {
-                this.command = this.sshparams + ' ' + this.command;
-            }
-
-            this.command += ' -title ' + JSON.stringify(this.child.Name);
-            this.command += ' -e ' + JSON.stringify("sh -c " + (this.child.Protocol + " " + this.sshparams_noenv));
-
-            this.command = 'sh -c ' + JSON.stringify(this.command);
-
-        }
-
-        if (this.child.Type == '__app__') {
-
-            if (this.child.Protocol == 'True') {
-                this.command += this.cmdTerm + ' -title ' + JSON.stringify(this.child.Name) + ' -e ';
-                this.command += JSON.stringify(this.child.Host);
-            } else {
-                this.command += this.child.Host;
-            }
-        }
-
-        return this.command;
+class MateTerminal extends Terminal {
+    get supportsTabs() {
+        return true;
     }
 
+    _windowCmd(child, inner) {
+        const profile = this._profile(child);
+        return [
+            this.binary,
+            profile ? `--window-with-profile=${q(profile)}` : '--window',
+            `--title=${q(child.Name)}`,
+            '-e', q(`sh -c ${q(inner)}`),
+        ].join(' ');
+    }
+
+    _tabArgs(child, inner) {
+        const profile = this._profile(child);
+        return [
+            profile ? `--tab-with-profile=${q(profile)}` : '--tab',
+            `--title=${q(child.Name)}`,
+            '-e', q(`sh -c ${q(inner)}`),
+        ].join(' ');
+    }
 }
 
 // ******************************************************
-// URXVT256c class derived from URXVTCommand class
-// No tabs support from command line
+// XFCE Terminal
 // ******************************************************
-function URXVT256cCommand(terminal) {
-    this._init(terminal);
+class XfceTerminal extends Terminal {
+    get supportsTabs() {
+        return true;
+    }
+
+    _windowCmd(child, inner) {
+        return `${this.binary} --title=${q(child.Name)} -x sh -c ${q(inner)}`;
+    }
+
+    _tabArgs(child, inner) {
+        return `--tab --title=${q(child.Name)} -e ${q(`sh -c ${q(inner)}`)}`;
+    }
 }
 
-URXVT256cCommand.prototype = {
-    __proto__: URXVTCommand.prototype
-
+// ******************************************************
+// Terminator
+// ******************************************************
+class Terminator extends Terminal {
+    _windowCmd(child, inner) {
+        const profile = this._profile(child);
+        return [
+            this.binary,
+            profile ? `--profile=${q(profile)}` : '',
+            `--title=${q(child.Name)}`,
+            '-x', 'sh', '-c', q(inner),
+        ].filter(Boolean).join(' ');
+    }
 }
 
-
 // ******************************************************
-// LilyTerm class derived from base class
+// Guake (always opens a new tab in the drop-down terminal)
 // ******************************************************
-function LilyTermCommand(terminal) {
-    this._init(terminal);
+class Guake extends Terminal {
+    _windowCmd(child, inner) {
+        return `${this.binary} --new-tab="$HOME" --rename-current-tab=${q(child.Name)} --execute-command=${q(inner)}`;
+    }
 }
 
-LilyTermCommand.prototype = {
-    __proto__: TerminalCommand.prototype,
-
-    createCmd: function () {
-
-        if (this.child.Type == '__item__') {
-            this._setParams();
-
-            this.command += this.cmdTerm;
-
-            if (this.sshparams && this.sshparams.length > 0) {
-                this.command = this.sshparams + ' ' + this.command;
-            }
-
-            this.command += ' --title ' + JSON.stringify(this.child.Name);
-            this.command += ' -s -e ' + JSON.stringify("sh -c " + (this.child.Protocol + " " + this.sshparams_noenv));
-
-            this.command = 'sh -c ' + JSON.stringify(this.command);
-
-        }
-
-        if (this.child.Type == '__app__') {
-
-            if (this.child.Protocol == 'True') {
-                this.command += this.cmdTerm + ' --title ' + JSON.stringify(this.child.Name) + ' -s -e ';
-                this.command += JSON.stringify(this.child.Host);
-            } else {
-                this.command += this.child.Host;
-            }
-        }
-
-        return this.command;
-    },
-
+// ******************************************************
+// tmux (new window in the running tmux server)
+// ******************************************************
+class TMux extends Terminal {
+    _windowCmd(child, inner) {
+        return `${this.binary} new-window -n ${q(child.Name)} ${q(inner)}`;
+    }
 }
 
-
 // ******************************************************
-// TerminixTerm class derived from base class
+// rxvt-unicode (urxvt, urxvt256c)
 // ******************************************************
-function TerminixCommand(terminal) {
-    this._init(terminal);
+class URXVT extends Terminal {
+    _windowCmd(child, inner) {
+        return `${this.binary} -title ${q(child.Name)} -e sh -c ${q(inner)}`;
+    }
 }
 
-TerminixCommand.prototype = {
-    __proto__: TerminalCommand.prototype,
+// ******************************************************
+// LilyTerm
+// ******************************************************
+class LilyTerm extends Terminal {
+    _windowCmd(child, inner) {
+        return `${this.binary} --title ${q(child.Name)} -s -e sh -c ${q(inner)}`;
+    }
+}
 
-    createCmd: function () {
+// ******************************************************
+// Tilix (formerly Terminix)
+// ******************************************************
+class Tilix extends Terminal {
+    _windowCmd(child, inner) {
+        return `${this.binary} --title=${q(child.Name)} -e ${q(`sh -c ${q(inner)}`)}`;
+    }
+}
 
-        if (this.child.Type == '__item__') {
-            this._setParams();
+// Supported terminals. The order must match supportedTermsCmd in connmgr.py,
+// because the configuration stores the index.
+const TERMINALS = [
+    [GnomeTerminal, 'gnome-terminal'],
+    [Terminator, 'terminator'],
+    [Guake, 'guake'],
+    [TMux, 'tmux'],
+    [URXVT, 'urxvt'],
+    [URXVT, 'urxvt256c'],
+    [LilyTerm, 'lilyterm'],
+    [MateTerminal, 'mate-terminal'],
+    [XfceTerminal, 'xfce4-terminal'],
+    [Tilix, 'tilix'],
+];
 
-            this.command += this.cmdTerm;
-
-            if (this.sshparams && this.sshparams.length > 0) {
-                this.command = this.sshparams + ' ' + this.command;
-            }
-
-            this.command += ' --title ' + JSON.stringify(this.child.Name);
-            this.command += ' -e ' + JSON.stringify(this.child.Protocol + " " + this.sshparams_noenv);
-
-            this.command = 'sh -c ' + JSON.stringify(this.command);
-
-        }
-
-        if (this.child.Type == '__app__') {
-
-            if (this.child.Protocol == 'True') {
-                this.command += this.cmdTerm + ' --title ' + JSON.stringify(this.child.Name) + ' -e ';
-                this.command += JSON.stringify(this.child.Host);
-            } else {
-                this.command += this.child.Host;
-            }
-        }
-
-        return this.command;
-    },
-
+/**
+ * @param {number} index - terminal index from the configuration
+ * @returns {Terminal}
+ */
+export function createTerminal(index) {
+    const [Klass, binary] = TERMINALS[index] ?? TERMINALS[0];
+    return new Klass(binary);
 }

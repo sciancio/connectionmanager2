@@ -16,216 +16,103 @@
 //   License along with this library; if not, write to the Free Software
 //   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
-import St from 'gi://St';
 import Gio from 'gi://Gio';
-
 import Shell from 'gi://Shell';
-import * as Util from 'resource:///org/gnome/shell/misc/util.js';
+import St from 'gi://St';
 
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-
-// const Lang = imports.lang;
-import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
-const Me = Extension.lookupByURL(import.meta.url);
-
-
-import * as Config from 'resource:///org/gnome/shell/misc/config.js';
-
-// SSH / Apps Search Provider
+/**
+ * Overview search provider for SSH connections and custom apps.
+ *
+ * Entries are objects { type, terminal, name, description, run } supplied
+ * through setEntries(); result ids are the entries' indexes as strings.
+ * Name and description (the host) are both searched; all terms must match.
+ */
 export class SearchProvider {
     constructor(extension) {
         this._extension = extension;
+        this._entries = [];
+        this._fallbackIcon = Gio.icon_new_for_string(
+            `${extension.path}/emblem-cm-symbolic.svg`);
     }
 
-    // The application of the provider. Extensions will usually return `null`.
     get appInfo() {
         return null;
     }
 
-    // Whether the provider offers detailed results.
-    // Extensions will usually return `false`.
     get canLaunchSearch() {
         return false;
     }
 
-    // The unique ID of the provider.
     get id() {
         return this._extension.uuid;
     }
 
-    // This method is called when a search provider result is activated.
-    activateResult(result, terms) {
-        console.debug(`activateResult(${result}, [${terms}])`);
-        Util.spawnCommandLine(this.sshNames[result-1].command);
+    setEntries(entries) {
+        this._entries = entries;
     }
 
-    getResultMetas (resultIds, callback) {
-        let app = null;
-
-        const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
-
-        return new Promise((resolve, reject) => {
-            const cancelledId = cancellable.connect(
-                () => reject(Error('Operation Cancelled')));
-
-            const metas = [];
-
-            for (let i=0; i<resultIds.length; i++) {
-                let result = this.sshNames[resultIds[i]-1]
-                let appSys = Shell.AppSystem.get_default();
-                let app = null;
-
-                switch (result.type) {
-                    case '__app__':
-                        app = null;
-                        break;
-                    case '__item__':
-                        app = appSys.lookup_app(result.terminal + '.desktop');
-                        break;
-                }
-
-                metas.push({
-                    'id': resultIds[i],
-                    'name': result.name,
-                    'createIcon': function(size) {
-                        let icon = null;
-                        let appt = app;
-
-                        if (app)
-                            icon = app.create_icon_texture(size);
-                        else
-                            icon = new St.Icon({ gicon: Gio.icon_new_for_string(Me.path + '/emblem-cm-symbolic.svg'),
-                                                icon_size: size });
-
-                        return icon;
-                    }
-                })
-            }
-
-            cancellable.disconnect(cancelledId);
-            if (!cancellable.is_cancelled())
-                resolve(resultMetas);
+    _match(ids, terms) {
+        const needles = terms.map(t => t.toLowerCase());
+        return ids.filter(id => {
+            const entry = this._entries[id];
+            if (!entry)
+                return false;
+            const haystack = `${entry.name} ${entry.description}`.toLowerCase();
+            return needles.every(n => haystack.includes(n));
         });
     }
-}
-export class SshSearchProvider {
-    constructor(extension) {
-        this._extension = extension;
-        this.sshNames = [];
+
+    getInitialResultSet(terms, _cancellable) {
+        const ids = this._entries.map((_e, i) => String(i));
+        return Promise.resolve(this._match(ids, terms));
     }
 
-    /**
-     * The application of the provider.
-     *
-     * Applications will return a `Gio.AppInfo` representing themselves.
-     * Extensions will usually return `null`.
-     *
-     * @type {Gio.AppInfo}
-     */
-    get appInfo() {
+    getSubsearchResultSet(previousResults, terms, _cancellable) {
+        return Promise.resolve(this._match(previousResults, terms));
+    }
+
+    filterResults(results, maxResults) {
+        return results.slice(0, maxResults);
+    }
+
+    _appFor(entry) {
+        if (entry.type !== '__item__')
+            return null;
+        const appSys = Shell.AppSystem.get_default();
+        const app = appSys.lookup_app(`${entry.terminal}.desktop`);
+        if (app)
+            return app;
+        // e.g. gnome-terminal -> org.gnome.Terminal.desktop
+        const [[id] = []] = Shell.AppSystem.search(entry.terminal);
+        return id ? appSys.lookup_app(id) : null;
+    }
+
+    getResultMetas(results, _cancellable) {
+        const metas = results
+            .filter(id => this._entries[id])
+            .map(id => {
+                const entry = this._entries[id];
+                const app = this._appFor(entry);
+                return {
+                    id,
+                    name: entry.name,
+                    description: entry.description,
+                    createIcon: size => app
+                        ? app.create_icon_texture(size)
+                        : new St.Icon({gicon: this._fallbackIcon, icon_size: size}),
+                };
+            });
+        return Promise.resolve(metas);
+    }
+
+    createResultObject(_meta) {
         return null;
     }
 
-    /**
-     * Whether the provider offers detailed results.
-     *
-     * Applications will return `true` if they have a way to display more
-     * detailed or complete results. Extensions will usually return `false`.
-     *
-     * @type {boolean}
-     */
-    get canLaunchSearch() {
-        return false;
+    activateResult(id, _terms) {
+        this._entries[id]?.run();
     }
 
-    /**
-     * The unique ID of the provider.
-     *
-     * Applications will return their application ID. Extensions will usually
-     * return their UUID.
-     *
-     * @type {string}
-     */
-    get id() {
-        return this._extension.uuid;
-    }
-
-    // Update list of SSH/Apps on configuration changes
-    _update (sshNames) {
-        this.sshNames = sshNames;
-    }
-
-    filterResults(providerResults, maxResults) {
-        return providerResults;
-    }
-
-    createResultObject(result, terms) {
-        return null;
-    }
-
-    getInitialResultSet(terms, callback) {
-        let searching = [];
-
-        for (var i=0; i<this.sshNames.length; i++) {
-            for (var j=0; j<terms.length; j++) {
-                let pattern = new RegExp(terms[j],"gi");
-                if (this.sshNames[i].name.match(pattern)) {
-                    // +1 because id 0 breaks search results
-                    searching.push(i+1);
-                }
-            }
-        }
-
-        if (typeof callback === "function") {
-            callback(searching);
-        }
-    }
-
-    getSubsearchResultSet(previousResults, terms, callback) {
-        this.getInitialResultSet(terms, callback);
-    }
-
-    getResultMetas(resultIds, callback) {
-        let metas = [];
-        let app = null;
-
-        for (let i=0; i<resultIds.length; i++) {
-            let result = this.sshNames[resultIds[i]-1]
-            let appSys = Shell.AppSystem.get_default();
-            let app = null;
-
-            switch (result.type) {
-                case '__app__':
-                    app = null;
-                    break;
-                case '__item__':
-                    app = appSys.lookup_app(result.terminal + '.desktop');
-                    break;
-            }
-
-            metas.push({
-                'id': resultIds[i],
-                'name': result.name,
-                'createIcon': function(size) {
-                    let icon = null;
-                    let appt = app;
-
-                    if (app)
-                        icon = app.create_icon_texture(size);
-                    else
-                        icon = new St.Icon({ gicon: Gio.icon_new_for_string(Me.path + '/emblem-cm-symbolic.svg'),
-                                             icon_size: size });
-
-                    return icon;
-                }
-            })
-        }
-
-        callback(metas);
-    }
-
-    activateResult(id) {
-        Util.spawnCommandLine(this.sshNames[id-1].command);
+    launchSearch(_terms) {
     }
 }
-

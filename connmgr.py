@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 #
 #   ConnectionManager 3 - Simple GUI app for Gnome 3 that provides a menu
 #   for initiating SSH/Telnet/Custom Apps connections.
@@ -39,8 +39,8 @@ import sys
 
 VERSION = '0.8.4'
 
-supportedTerms = ["Gnome Terminal", "Terminator", "Guake", "TMux", "urxvt", "urxvt256c", "LilyTerm", "Mate Terminal", "XFCE Terminal", "Terminix"]
-supportedTermsCmd = ["gnome-terminal", "terminator", "guake", "tmux", "urxvt", "urxvt256c", "lilyterm", "mate-terminal", "xfce4-terminal", "terminix"]
+supportedTerms = ["Gnome Terminal", "Terminator", "Guake", "TMux", "urxvt", "urxvt256c", "LilyTerm", "Mate Terminal", "XFCE Terminal", "Tilix"]
+supportedTermsCmd = ["gnome-terminal", "terminator", "guake", "tmux", "urxvt", "urxvt256c", "lilyterm", "mate-terminal", "xfce4-terminal", "tilix"]
 supportedTermsSite = ["http://library.gnome.org/users/gnome-terminal/stable/",
                       "http://www.tenshu.net/p/terminator.html",
                       "http://guake.org/",
@@ -50,7 +50,7 @@ supportedTermsSite = ["http://library.gnome.org/users/gnome-terminal/stable/",
                       "http://lilyterm.luna.com.tw/index.html",
                       "http://www.mate-desktop.org",
                       "http://www.xfce.org/",
-                      "https://github.com/gnunn1/terminix"
+                      "https://gnunn1.github.io/tilix-web/"
                       ]
 
 
@@ -63,6 +63,7 @@ Root = treestore.append(None, ['__folder__', 'Root', "", "", ""])
 GlobalSettings = {}
 GlobalSettings['menu_open_tabs'] = True
 GlobalSettings['menu_open_windows'] = True
+GlobalSettings['search_disabled'] = False
 GlobalSettings['terminal'] = 0
 
 
@@ -182,6 +183,7 @@ class ConfIO:
             "Global": { \
                 "menu_open_tabs": '+ json.dumps((GlobalSettings['menu_open_tabs'])) + ', \
                 "menu_open_windows": ' + json.dumps((GlobalSettings['menu_open_windows'])) + ', \
+                "search_disabled": ' + json.dumps((GlobalSettings['search_disabled'])) + ', \
                 "terminal": ' + json.dumps((GlobalSettings['terminal'])) + '} \
         }'
 
@@ -349,6 +351,9 @@ This involves loss of information, it is recommended to revert it.")
         checkOpt2 = Gtk.CheckButton('Include "Open all as tabs" selection')
         checkOpt2.set_active(GlobalSettings['menu_open_tabs'])
         checkOpt2.connect("toggled", self.on_check_option_toggled, "menu_open_tabs")
+        checkOpt3 = Gtk.CheckButton(label='Disable overview search')
+        checkOpt3.set_active(GlobalSettings['search_disabled'])
+        checkOpt3.connect("toggled", self.on_check_option_toggled, "search_disabled")
 
         # Label/Combo of supported terminals
         labelTerm = Gtk.Label(label='Choose your preferred terminal (first check its installation)', halign="start", margin_start=10)
@@ -378,6 +383,7 @@ This involves loss of information, it is recommended to revert it.")
         options.pack_start(labelOpt, False, False, 10)
         options.pack_start(checkOpt1, False, False, 0)
         options.pack_start(checkOpt2, False, False, 0)
+        options.pack_start(checkOpt3, False, False, 0)
         options.pack_start(labelTerm, False, False, 10)
         options.pack_start(terms_combo, False, False, 0)
         options.pack_end(self.terminal_site, False, False, 10)
