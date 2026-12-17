@@ -39,20 +39,11 @@ import sys
 
 VERSION = '0.8.4'
 
-supportedTerms = ["Gnome Terminal", "Terminator", "Guake", "TMux", "urxvt", "urxvt256c", "LilyTerm", "Mate Terminal", "XFCE Terminal", "Tilix"]
-supportedTermsCmd = ["gnome-terminal", "terminator", "guake", "tmux", "urxvt", "urxvt256c", "lilyterm", "mate-terminal", "xfce4-terminal", "tilix"]
-supportedTermsSite = ["http://library.gnome.org/users/gnome-terminal/stable/",
-                      "http://www.tenshu.net/p/terminator.html",
-                      "http://guake.org/",
-                      "http://tmux.sourceforge.net/",
-                      "http://software.schmorp.de/pkg/rxvt-unicode.html",
-                      "http://software.schmorp.de/pkg/rxvt-unicode.html",
-                      "http://lilyterm.luna.com.tw/index.html",
-                      "http://www.mate-desktop.org",
-                      "http://www.xfce.org/",
-                      "https://gnunn1.github.io/tilix-web/"
-                      ]
-
+# Supported terminals, keyed by their command, shared with terminals.js.
+# The key is what the configuration stores.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'terminals.json')) as f:
+    supportedTerms = json.load(f)
+DEFAULT_TERMINAL = "gnome-terminal"
 
 # TreeStore object:
 # Type, Name, Host, Profile, Protocol
@@ -64,7 +55,7 @@ GlobalSettings = {}
 GlobalSettings['menu_open_tabs'] = True
 GlobalSettings['menu_open_windows'] = True
 GlobalSettings['search_disabled'] = False
-GlobalSettings['terminal'] = 0
+GlobalSettings['terminal'] = DEFAULT_TERMINAL
 
 
 # I/O class
@@ -85,8 +76,10 @@ class ConfIO:
                 if (type(dct['Global'][setting]) == bool):
                     GlobalSettings[setting] = dct['Global'][setting]
 
-                if (type(dct['Global'][setting]) == int):
-                    GlobalSettings[setting] = dct['Global'][setting]
+            if 'terminal' in dct['Global']:
+                terminal = dct['Global']['terminal']
+                if isinstance(terminal, str) and terminal in supportedTerms:
+                    GlobalSettings['terminal'] = terminal
 
         if 'Root' in dct:
             dct = dct['Root']
@@ -268,7 +261,7 @@ This involves loss of information, it is recommended to revert it.")
         self.first_time_changes = True
         self.bad_path = None
         self.tv = Gtk.TreeView()
-        self.terminal_site = Gtk.LinkButton(supportedTermsSite[0], "Visit Terminal Homepage ")
+        self.terminal_site = Gtk.LinkButton(supportedTerms[DEFAULT_TERMINAL]['homepage'], "Visit Terminal Homepage ")
         # ---------------------------------------------
 
         self.conf_file = os.getenv("HOME") + "/.connmgr"
@@ -359,13 +352,12 @@ This involves loss of information, it is recommended to revert it.")
         labelTerm = Gtk.Label(label='Choose your preferred terminal (first check its installation)', halign="start", margin_start=10)
         labelTerm.set_justify(3)
 
-        objectsList = Gtk.TreeStore(str, bool)
-        bExistsTerminal = False
-        for index, terminal in enumerate(supportedTerms):
-            # Check if terminal exists
-            bExistsTerminal = self.checkProgram(supportedTermsCmd[index])
-            objectsList.append(None, [terminal, bExistsTerminal])
+        # Columns: label, installed, key
+        objectsList = Gtk.ListStore(str, bool, str)
+        for key, terminal in supportedTerms.items():
+            objectsList.append([terminal['label'], self.checkProgram(key), key])
         terms_combo = Gtk.ComboBox.new_with_model(objectsList)
+        terms_combo.set_id_column(2)
         terms_combo.set_wrap_width(1)
         terms_combo.set_halign(Gtk.Align.START)
         terms_combo.set_margin_start(10)
@@ -374,10 +366,10 @@ This involves loss of information, it is recommended to revert it.")
         terms_combo.pack_start(renderer_text, True)
         terms_combo.add_attribute(renderer_text, "text", 0)
         terms_combo.add_attribute(renderer_text, 'sensitive', 1)
-        terms_combo.set_active(GlobalSettings['terminal'])
+        terms_combo.set_active_id(GlobalSettings['terminal'])
         terms_combo.connect("changed", self.on_combo_option_toggled, "terminal")
 
-        self.terminal_site.set_uri(supportedTermsSite[GlobalSettings['terminal']])
+        self.terminal_site.set_uri(supportedTerms[GlobalSettings['terminal']]['homepage'])
 
         options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         options.pack_start(labelOpt, False, False, 10)
@@ -472,9 +464,12 @@ This involves loss of information, it is recommended to revert it.")
 
     def on_combo_option_toggled(self, combo, name):
         global GlobalSettings
-        GlobalSettings[name] = combo.get_active()
-        
-        self.terminal_site.set_uri(supportedTermsSite[GlobalSettings['terminal']])
+        key = combo.get_active_id()
+        if key is None:
+            return
+        GlobalSettings[name] = key
+
+        self.terminal_site.set_uri(supportedTerms[key]['homepage'])
         self.conf_modified()
 
     # Add Host

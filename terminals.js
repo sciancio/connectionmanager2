@@ -260,26 +260,49 @@ class Tilix extends Terminal {
     }
 }
 
-// Supported terminals. The order must match supportedTermsCmd in connmgr.py,
-// because the configuration stores the index.
-const TERMINALS = [
-    [GnomeTerminal, 'gnome-terminal'],
-    [Terminator, 'terminator'],
-    [Guake, 'guake'],
-    [TMux, 'tmux'],
-    [URXVT, 'urxvt'],
-    [URXVT, 'urxvt256c'],
-    [LilyTerm, 'lilyterm'],
-    [MateTerminal, 'mate-terminal'],
-    [XfceTerminal, 'xfce4-terminal'],
-    [Tilix, 'tilix'],
-];
+// Terminal implementations, referenced by the "type" field of terminals.json.
+const TYPES = {
+    GnomeTerminal,
+    MateTerminal,
+    XfceTerminal,
+    Terminator,
+    Guake,
+    TMux,
+    URXVT,
+    LilyTerm,
+    Tilix,
+};
+const DEFAULT_TERMINAL = 'gnome-terminal';
+
+let supportedTerms = null;
 
 /**
- * @param {number} index - terminal index from the configuration
+ * The supported terminals, keyed by their command, shared with connmgr.py.
+ *
+ * @returns {Object<string, {label: string, homepage: string, type: string}>}
+ */
+function loadTerminals() {
+    if (!supportedTerms) {
+        const path = GLib.build_filenamev([
+            GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]),
+            'terminals.json',
+        ]);
+        const [, contents] = GLib.file_get_contents(path);
+        supportedTerms = JSON.parse(new TextDecoder('utf-8').decode(contents));
+    }
+    return supportedTerms;
+}
+
+/**
+ * @param {string} [key] - terminal command from the configuration
  * @returns {Terminal}
  */
-export function createTerminal(index) {
-    const [Klass, binary] = TERMINALS[index] ?? TERMINALS[0];
-    return new Klass(binary);
+export function createTerminal(key) {
+    const terms = loadTerminals();
+    key ??= DEFAULT_TERMINAL;
+    if (!Object.hasOwn(terms, key) || !Object.hasOwn(TYPES, terms[key].type)) {
+        console.warn(`CONNMGR: Unknown terminal "${key}", using ${DEFAULT_TERMINAL}`);
+        key = DEFAULT_TERMINAL;
+    }
+    return new TYPES[terms[key].type](key);
 }

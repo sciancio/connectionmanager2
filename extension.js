@@ -78,7 +78,7 @@ class ConnectionManager extends PanelMenu.Button {
             this._menuOpenTabs = !/^false$/i.test(settings.menu_open_tabs);
             this._menuOpenWindows = !/^false$/i.test(settings.menu_open_windows);
             searchEnabled = !/^true$/i.test(settings.search_disabled);
-            this._terminal = createTerminal(settings.terminal ?? 0);
+            this._terminal = createTerminal(settings.terminal);
 
             this._readTree(jsondata.Root ?? [], this.menu, '', entries);
         } catch (e) {
