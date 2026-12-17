@@ -1,0 +1,52 @@
+{
+  "gnome-terminal": {
+    "label": "Gnome Terminal",
+    "homepage": "https://help.gnome.org/users/gnome-terminal/stable/",
+    "type": "GnomeTerminal"
+  },
+  "terminator": {
+    "label": "Terminator",
+    "homepage": "https://gnome-terminator.org/",
+    "type": "Terminator"
+  },
+  "guake": {
+    "label": "Guake",
+    "homepage": "http://guake.org/",
+    "type": "Guake"
+  },
+  "tmux": {
+    "label": "TMux",
+    "homepage": "https://github.com/tmux/tmux",
+    "type": "TMux"
+  },
+  "urxvt": {
+    "label": "urxvt",
+    "homepage": "http://software.schmorp.de/pkg/rxvt-unicode.html",
+    "type": "URXVT"
+  },
+  "urxvt256c": {
+    "label": "urxvt256c",
+    "homepage": "http://software.schmorp.de/pkg/rxvt-unicode.html",
+    "type": "URXVT"
+  },
+  "lilyterm": {
+    "label": "LilyTerm",
+    "homepage": "http://lilyterm.luna.com.tw/index.html",
+    "type": "LilyTerm"
+  },
+  "mate-terminal": {
+    "label": "Mate Terminal",
+    "homepage": "https://www.mate-desktop.org/",
+    "type": "MateTerminal"
+  },
+  "xfce4-terminal": {
+    "label": "XFCE Terminal",
+    "homepage": "https://docs.xfce.org/apps/terminal/start",
+    "type": "XfceTerminal"
+  },
+  "tilix": {
+    "label": "Tilix",
+    "homepage": "https://gnunn1.github.io/tilix-web/",
+    "type": "Tilix"
+  }
+}

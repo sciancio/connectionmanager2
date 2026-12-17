@@ -1,5 +1,5 @@
-//   ConnectionManager 3 - Simple GUI app for Gnome 3 that provides a menu 
-//   for initiating SSH/Telnet/Custom Apps connections. 
+//   ConnectionManager 3 - Simple GUI app for Gnome 3 that provides a menu
+//   for initiating SSH/Telnet/Custom Apps connections.
 //   Copyright (C) 2011  Stefano Ciancio
 //
 //   This library is free software; you can redistribute it and/or
@@ -16,100 +16,103 @@
 //   License along with this library; if not, write to the Free Software
 //   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
-const St = imports.gi.St;
-const Gio = imports.gi.Gio;
+import Gio from 'gi://Gio';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
 
-const Shell = imports.gi.Shell;
-const Util = imports.misc.util;
-const Lang = imports.lang;
-const Me = imports.misc.extensionUtils.getCurrentExtension();
+/**
+ * Overview search provider for SSH connections and custom apps.
+ *
+ * Entries are objects { type, terminal, name, description, run } supplied
+ * through setEntries(); result ids are the entries' indexes as strings.
+ * Name and description (the host) are both searched; all terms must match.
+ */
+export class SearchProvider {
+    constructor(extension) {
+        this._extension = extension;
+        this._entries = [];
+        this._fallbackIcon = Gio.icon_new_for_string(
+            `${extension.path}/emblem-cm-symbolic.svg`);
+    }
 
-const Config = imports.misc.config;
-
-// SSH / Apps Search Provider
-var SshSearchProvider = new Lang.Class({
-    Name: 'SshSearchProvider',
-
-    _init: function(title) {
-        this.id = title;
-        this.sshNames = [];
-    },
-
-    // Update list of SSH/Apps on configuration changes
-    _update: function (sshNames) {
-        this.sshNames = sshNames;
-    },
-
-    filterResults: function(providerResults, maxResults) {
-        return providerResults;
-    },
-
-    createResultObject: function(result, terms) {
+    get appInfo() {
         return null;
-    },
+    }
 
-    getInitialResultSet: function(terms, callback) {
-        let searching = [];
+    get canLaunchSearch() {
+        return false;
+    }
 
-        for (var i=0; i<this.sshNames.length; i++) {
-            for (var j=0; j<terms.length; j++) {
-                let pattern = new RegExp(terms[j],"gi");
-                if (this.sshNames[i].name.match(pattern)) {
-                    // +1 because id 0 breaks search results
-                    searching.push(i+1);
-                }
-            }
-        }
+    get id() {
+        return this._extension.uuid;
+    }
 
-        if (typeof callback === "function") {
-            callback(searching);
-        }
-    },
+    setEntries(entries) {
+        this._entries = entries;
+    }
 
-    getSubsearchResultSet: function(previousResults, terms, callback) {
-        this.getInitialResultSet(terms, callback);
-    },
+    _match(ids, terms) {
+        const needles = terms.map(t => t.toLowerCase());
+        return ids.filter(id => {
+            const entry = this._entries[id];
+            if (!entry)
+                return false;
+            const haystack = `${entry.name} ${entry.description}`.toLowerCase();
+            return needles.every(n => haystack.includes(n));
+        });
+    }
 
-    getResultMetas: function(resultIds, callback) {
-        let metas = [];
-        let app = null;
+    getInitialResultSet(terms, _cancellable) {
+        const ids = this._entries.map((_e, i) => String(i));
+        return Promise.resolve(this._match(ids, terms));
+    }
 
-        for (let i=0; i<resultIds.length; i++) {
-            let result = this.sshNames[resultIds[i]-1]
-            let appSys = Shell.AppSystem.get_default();
-            let app = null;
+    getSubsearchResultSet(previousResults, terms, _cancellable) {
+        return Promise.resolve(this._match(previousResults, terms));
+    }
 
-            switch (result.type) {
-                case '__app__':
-                    app = null;
-                    break;
-                case '__item__':
-                    app = appSys.lookup_app(result.terminal + '.desktop');
-                    break;
-            }
+    filterResults(results, maxResults) {
+        return results.slice(0, maxResults);
+    }
 
-            metas.push({
-                'id': resultIds[i],
-                'name': result.name,
-                'createIcon': function(size) {
-                    let icon = null;
-                    let appt = app;
+    _appFor(entry) {
+        if (entry.type !== '__item__')
+            return null;
+        const appSys = Shell.AppSystem.get_default();
+        const app = appSys.lookup_app(`${entry.terminal}.desktop`);
+        if (app)
+            return app;
+        // e.g. gnome-terminal -> org.gnome.Terminal.desktop
+        const [[id] = []] = Shell.AppSystem.search(entry.terminal);
+        return id ? appSys.lookup_app(id) : null;
+    }
 
-                    if (app)
-                        icon = app.create_icon_texture(size);
-                    else
-                        icon = new St.Icon({ gicon: Gio.icon_new_for_string(Me.path + '/emblem-cm-symbolic.svg'),
-                                             icon_size: size });
+    getResultMetas(results, _cancellable) {
+        const metas = results
+            .filter(id => this._entries[id])
+            .map(id => {
+                const entry = this._entries[id];
+                const app = this._appFor(entry);
+                return {
+                    id,
+                    name: entry.name,
+                    description: entry.description,
+                    createIcon: size => app
+                        ? app.create_icon_texture(size)
+                        : new St.Icon({gicon: this._fallbackIcon, icon_size: size}),
+                };
+            });
+        return Promise.resolve(metas);
+    }
 
-                    return icon;
-                }
-            })
-        }
+    createResultObject(_meta) {
+        return null;
+    }
 
-        callback(metas);
-    },
+    activateResult(id, _terms) {
+        this._entries[id]?.run();
+    }
 
-    activateResult: function(id) {
-        Util.spawnCommandLine(this.sshNames[id-1].command);
-    },
-});
+    launchSearch(_terms) {
+    }
+}

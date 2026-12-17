@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 #
 #   ConnectionManager 3 - Simple GUI app for Gnome 3 that provides a menu
 #   for initiating SSH/Telnet/Custom Apps connections.
@@ -29,32 +29,21 @@ if hasattr(GLib, "set_prgname"):
 
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, Gdk, Gio
-from StringIO import StringIO
 
 import os.path
 import shutil
 import json
 
-import itertools
 import re
 import sys
 
 VERSION = '0.8.4'
 
-supportedTerms = ["Gnome Terminal", "Terminator", "Guake", "TMux", "urxvt", "urxvt256c", "LilyTerm", "Mate Terminal", "XFCE Terminal", "Terminix"]
-supportedTermsCmd = ["gnome-terminal", "terminator", "guake", "tmux", "urxvt", "urxvt256c", "lilyterm", "mate-terminal", "xfce4-terminal", "terminix"]
-supportedTermsSite = ["http://library.gnome.org/users/gnome-terminal/stable/",
-                      "http://www.tenshu.net/p/terminator.html",
-                      "http://guake.org/",
-                      "http://tmux.sourceforge.net/",
-                      "http://software.schmorp.de/pkg/rxvt-unicode.html",
-                      "http://software.schmorp.de/pkg/rxvt-unicode.html",
-                      "http://lilyterm.luna.com.tw/index.html",
-                      "http://www.mate-desktop.org",
-                      "http://www.xfce.org/",
-                      "https://github.com/gnunn1/terminix"
-                      ]
-
+# Supported terminals, keyed by their command, shared with terminals.js.
+# The key is what the configuration stores.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'terminals.json')) as f:
+    supportedTerms = json.load(f)
+DEFAULT_TERMINAL = "gnome-terminal"
 
 # TreeStore object:
 # Type, Name, Host, Profile, Protocol
@@ -65,11 +54,12 @@ Root = treestore.append(None, ['__folder__', 'Root', "", "", ""])
 GlobalSettings = {}
 GlobalSettings['menu_open_tabs'] = True
 GlobalSettings['menu_open_windows'] = True
-GlobalSettings['terminal'] = 0
+GlobalSettings['search_disabled'] = False
+GlobalSettings['terminal'] = DEFAULT_TERMINAL
 
 
 # I/O class
-class ConfIO(str):
+class ConfIO:
 
     json_output = ""
 
@@ -84,10 +74,12 @@ class ConfIO(str):
             for setting in dct['Global']:
 
                 if (type(dct['Global'][setting]) == bool):
-                    GlobalSettings[setting] = (dct['Global'][setting] == True)
-
-                if (type(dct['Global'][setting]) == int):
                     GlobalSettings[setting] = dct['Global'][setting]
+
+            if 'terminal' in dct['Global']:
+                terminal = dct['Global']['terminal']
+                if isinstance(terminal, str) and terminal in supportedTerms:
+                    GlobalSettings['terminal'] = terminal
 
         if 'Root' in dct:
             dct = dct['Root']
@@ -165,10 +157,8 @@ class ConfIO(str):
         if (os.path.exists(self.configuration_file) and \
             os.path.isfile(self.configuration_file)):
 
-            in_file = open(self.configuration_file, "r")
-
-            configuration = self.custom_decode(json.load(in_file))
-            in_file.close()
+            with open(self.configuration_file, "r") as in_file:
+                configuration = self.custom_decode(json.load(in_file))
 
         else:
             print ("Configuration file not exists")
@@ -186,22 +176,16 @@ class ConfIO(str):
             "Global": { \
                 "menu_open_tabs": '+ json.dumps((GlobalSettings['menu_open_tabs'])) + ', \
                 "menu_open_windows": ' + json.dumps((GlobalSettings['menu_open_windows'])) + ', \
+                "search_disabled": ' + json.dumps((GlobalSettings['search_disabled'])) + ', \
                 "terminal": ' + json.dumps((GlobalSettings['terminal'])) + '} \
         }'
 
-        out_file = open(self.configuration_file, "w")
-        json.dump(json.loads(self.json_output), out_file, indent=2)
-        out_file.close()
+        with open(self.configuration_file, "w") as out_file:
+            json.dump(json.loads(self.json_output), out_file, indent=2)
 
 
 # Main class
 class ConnectionManager(Gtk.Window):
-
-    first_time_changes = True
-
-    tv = Gtk.TreeView()
-    bad_path = None
-    terminal_site = Gtk.LinkButton(supportedTermsSite[0], "Visit Terminal Homepage ")
 
     def fixTree(self, model, path, iter, user_data):
         piter = model.iter_parent(iter)
@@ -274,8 +258,10 @@ This involves loss of information, it is recommended to revert it.")
         self.connect("delete-event", self.on_click_me_close)
 
         # ---------------------------------------------
-        # Define input
-        self.treestore = Gtk.TreeStore(str, str, str, str)
+        self.first_time_changes = True
+        self.bad_path = None
+        self.tv = Gtk.TreeView()
+        self.terminal_site = Gtk.LinkButton(supportedTerms[DEFAULT_TERMINAL]['homepage'], "Visit Terminal Homepage ")
         # ---------------------------------------------
 
         self.conf_file = os.getenv("HOME") + "/.connmgr"
@@ -308,45 +294,43 @@ This involves loss of information, it is recommended to revert it.")
             self.tv.append_column(column[index+1])
 
         # Buttons
-        button1 = Gtk.Button("Add Host")
+        button1 = Gtk.Button(label="Add Host")
         button1.connect("clicked", self.on_click_me_addhost)
-        button2 = Gtk.Button("Add App")
+        button2 = Gtk.Button(label="Add App")
         button2.connect("clicked", self.on_click_me_addapp)
-        button3 = Gtk.Button("Add Separator")
+        button3 = Gtk.Button(label="Add Separator")
         button3.connect("clicked", self.on_click_me_addsep)
-        button4 = Gtk.Button("Add SubMenu")
+        button4 = Gtk.Button(label="Add SubMenu")
         button4.connect("clicked", self.on_click_me_addmenu)
-        button5 = Gtk.Button("Remove")
+        button5 = Gtk.Button(label="Remove")
         button5.connect("clicked", self.on_click_me_remove)
-        button6 = Gtk.Button("Clone it")
+        button6 = Gtk.Button(label="Clone it")
         button6.connect("clicked", self.on_click_me_cloneit)
-        button7 = Gtk.Button("Import SSHConf")
+        button7 = Gtk.Button(label="Import SSHConf")
         button7.connect("clicked", self.on_click_me_importsshconf)
 
-        button8 = Gtk.Button("Close")
+        button8 = Gtk.Button(label="Close")
         button8.connect("clicked", self.on_click_me_close)
 
         # Specific Buttons
-        SpecButtons = Gtk.VButtonBox(spacing=6)
-        SpecButtons.set_layout(3)
-        SpecButtons.add(button1)
-        SpecButtons.add(button2)
-        SpecButtons.add(button3)
-        SpecButtons.add(button4)
-        SpecButtons.add(button5)
-        SpecButtons.add(button6)
-        SpecButtons.add(button7)
+        SpecButtons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        SpecButtons.pack_start(button1, False, False, 0)
+        SpecButtons.pack_start(button2, False, False, 0)
+        SpecButtons.pack_start(button3, False, False, 0)
+        SpecButtons.pack_start(button4, False, False, 0)
+        SpecButtons.pack_start(button5, False, False, 0)
+        SpecButtons.pack_start(button6, False, False, 0)
+        SpecButtons.pack_start(button7, False, False, 0)
 
-        ExtButtons = Gtk.HButtonBox(margin_right=15, margin_bottom=3, margin_top=3)
-        ExtButtons.set_layout(4)
-        ExtButtons.add(button8)
+        ExtButtons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, margin_end=15, margin_bottom=3, margin_top=3)
+        ExtButtons.pack_end(button8, False, False, 0)
         # ButtonBox
 
         # UI design
-        scrolled_window = Gtk.ScrolledWindow(hadjustment=None, vadjustment=None)
-        scrolled_window.add_with_viewport(self.tv)
+        scrolled_window = Gtk.ScrolledWindow()
+        scrolled_window.add(self.tv)
 
-        mybox = Gtk.HBox()
+        mybox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         mybox.pack_start(scrolled_window, True, True, 6)
         mybox.pack_start(SpecButtons, False, False, 6)
 
@@ -360,42 +344,45 @@ This involves loss of information, it is recommended to revert it.")
         checkOpt2 = Gtk.CheckButton('Include "Open all as tabs" selection')
         checkOpt2.set_active(GlobalSettings['menu_open_tabs'])
         checkOpt2.connect("toggled", self.on_check_option_toggled, "menu_open_tabs")
+        checkOpt3 = Gtk.CheckButton(label='Disable overview search')
+        checkOpt3.set_active(GlobalSettings['search_disabled'])
+        checkOpt3.connect("toggled", self.on_check_option_toggled, "search_disabled")
 
         # Label/Combo of supported terminals
-        labelTerm = Gtk.Label('Choose your preferred terminal (first check its installation)', halign="start", margin_left=10)
+        labelTerm = Gtk.Label(label='Choose your preferred terminal (first check its installation)', halign="start", margin_start=10)
         labelTerm.set_justify(3)
 
-        objectsList = Gtk.TreeStore(str, bool)
-        bExistsTerminal = False
-        for index, terminal in enumerate(supportedTerms):
-            # Check if terminal exists
-            bExistsTerminal = self.checkProgram(supportedTermsCmd[index])
-            objectsList.append(None, [terminal, bExistsTerminal])
+        # Columns: label, installed, key
+        objectsList = Gtk.ListStore(str, bool, str)
+        for key, terminal in supportedTerms.items():
+            objectsList.append([terminal['label'], self.checkProgram(key), key])
         terms_combo = Gtk.ComboBox.new_with_model(objectsList)
+        terms_combo.set_id_column(2)
         terms_combo.set_wrap_width(1)
         terms_combo.set_halign(Gtk.Align.START)
-        terms_combo.set_margin_left(10)
+        terms_combo.set_margin_start(10)
 
         renderer_text = Gtk.CellRendererText()
         terms_combo.pack_start(renderer_text, True)
         terms_combo.add_attribute(renderer_text, "text", 0)
         terms_combo.add_attribute(renderer_text, 'sensitive', 1)
-        terms_combo.set_active(GlobalSettings['terminal'])
+        terms_combo.set_active_id(GlobalSettings['terminal'])
         terms_combo.connect("changed", self.on_combo_option_toggled, "terminal")
 
-        self.terminal_site.set_uri(supportedTermsSite[GlobalSettings['terminal']])
+        self.terminal_site.set_uri(supportedTerms[GlobalSettings['terminal']]['homepage'])
 
-        options = Gtk.VBox(False, spacing=2)
+        options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         options.pack_start(labelOpt, False, False, 10)
         options.pack_start(checkOpt1, False, False, 0)
         options.pack_start(checkOpt2, False, False, 0)
+        options.pack_start(checkOpt3, False, False, 0)
         options.pack_start(labelTerm, False, False, 10)
         options.pack_start(terms_combo, False, False, 0)
         options.pack_end(self.terminal_site, False, False, 10)
         
 
         # About Label
-        about = Gtk.VBox(False, spacing=2)
+        about = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         label_about = Gtk.Label('<span size="30000">ConnectionManager 3</span>\n<span>Version: '+VERSION+'\n\nSimple GUI app for Gnome 3 that provides\n a menu for initiating SSH/Telnet/Custom Apps connections.\n\nCopyright 2012-2014 Stefano Ciancio</span>')
         label_about.set_justify(2)
         label_about.set_use_markup(True)
@@ -414,7 +401,7 @@ This involves loss of information, it is recommended to revert it.")
         notebook.set_current_page(0)
 
         # External Box
-        ExtBox = Gtk.VBox()
+        ExtBox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         ExtBox.pack_start(notebook, True, True, 0)
         ExtBox.pack_end(ExtButtons, False, False, 0)
 
@@ -436,7 +423,7 @@ This involves loss of information, it is recommended to revert it.")
 
     # Add Element (item, separator, folder)
     def __addElement(self, newrow):
-        model, current_iter = self.tv.get_selection().get_selected()
+        _, current_iter = self.tv.get_selection().get_selected()
         if current_iter:
 
             if self.is_folder(current_iter):
@@ -444,20 +431,20 @@ This involves loss of information, it is recommended to revert it.")
                 if newrow[0] == '__folder__' or newrow[0] == '__item__' or newrow[0] == '__app__':
                     response, row = self.item_dialog(newrow)
                     if response:
-                        new_iter = self.treestore.insert_after(current_iter, None, row)
+                        self.treestore.insert_after(current_iter, None, row)
                         self.conf_modified()
                 if newrow[0] == '__sep__':
-                        new_iter = self.treestore.insert_after(current_iter, None, newrow)
+                        self.treestore.insert_after(current_iter, None, newrow)
                         self.conf_modified()
 
             if self.is_item(current_iter) or self.is_app(current_iter) or self.is_sep(current_iter):
                 if newrow[0] == '__folder__' or newrow[0] == '__item__' or newrow[0] == '__app__':
                     response, row = self.item_dialog(newrow)
                     if response:
-                        new_iter = self.treestore.insert_after(None, current_iter, row)
+                        self.treestore.insert_after(None, current_iter, row)
                         self.conf_modified()
                 if newrow[0] == '__sep__':
-                    new_iter = self.treestore.insert_after(None, current_iter, newrow)
+                    self.treestore.insert_after(None, current_iter, newrow)
                     self.conf_modified()
 
         else:
@@ -477,9 +464,12 @@ This involves loss of information, it is recommended to revert it.")
 
     def on_combo_option_toggled(self, combo, name):
         global GlobalSettings
-        GlobalSettings[name] = combo.get_active()
-        
-        self.terminal_site.set_uri(supportedTermsSite[GlobalSettings['terminal']])
+        key = combo.get_active_id()
+        if key is None:
+            return
+        GlobalSettings[name] = key
+
+        self.terminal_site.set_uri(supportedTerms[key]['homepage'])
         self.conf_modified()
 
     # Add Host
@@ -507,7 +497,7 @@ This involves loss of information, it is recommended to revert it.")
         model, current_iter = self.tv.get_selection().get_selected()
 
         if current_iter:
-            if model.iter_parent(current_iter) == None:
+            if model.iter_parent(current_iter) is None:
                 return
 
             if self.is_folder(current_iter):
@@ -535,8 +525,8 @@ This involves loss of information, it is recommended to revert it.")
                 return True
 
     # Clone it - clone only Host / App
-    def on_click_me_cloneit(self, button):
-        model, current_iter = self.tv.get_selection().get_selected()
+    def on_click_me_cloneit(self, _button):
+        _, current_iter = self.tv.get_selection().get_selected()
 
         if current_iter and (self.is_item(current_iter) or self.is_app(current_iter)):
 
@@ -558,9 +548,9 @@ This involves loss of information, it is recommended to revert it.")
     def on_click_me_close(self, button, event=None):
         Gtk.main_quit()
 
-    def on_click_me_importsshconf(self, button):
+    def on_click_me_importsshconf(self, _button):
         imported_from_SSH_config_folder = '__Imported_from_SSH_config__'
-        model, current_iter = self.tv.get_selection().get_selected()
+        model, _ = self.tv.get_selection().get_selected()
 
         # Check if import folder already exists
         if model.iter_has_child(Root):
@@ -619,16 +609,14 @@ This involves loss of information, it is recommended to revert it.")
         def remove_comment(line):
             return re.sub(r'#.*$', '', line)
 
-        def not_a_host(line):
-            return get_value(line, 'Host') == ''
-
         def a_host(line):
             return get_value(line, 'Host') != ''
 
         import_iter = treestore.append(Root, ['__folder__',
                     imported_from_SSH_config_folder, "", "", ""])
 
-        lines = [line.strip() for line in file(SSH_CONFIG_FILE)]
+        with open(SSH_CONFIG_FILE) as f:
+            lines = [line.strip() for line in f]
         comments_removed = [remove_comment(line) for line in lines]
         blanks_removed = [line for line in comments_removed if line]
         non_hosts_removed = [line for line in blanks_removed if a_host(line)]
@@ -666,11 +654,9 @@ This involves loss of information, it is recommended to revert it.")
 
     def item_dialog(self, row):
 
-        model, current_iter = self.tv.get_selection().get_selected()
-
         dialog = Gtk.Dialog("Connection Details", self, 0,
-        (Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
-        Gtk.STOCK_OK, Gtk.ResponseType.OK))
+        ("_Cancel", Gtk.ResponseType.CANCEL,
+        "_OK", Gtk.ResponseType.OK))
 
         dialog.set_default_size(150, 100)
         dialog.set_modal(True)
@@ -694,15 +680,13 @@ This involves loss of information, it is recommended to revert it.")
         if "org.gnome.Terminal.ProfilesList" in Gio.Settings.list_schemas():
             profilesList = Gio.Settings.new("org.gnome.Terminal.ProfilesList").get_value("list")
 
-            Gio.Settings.new("org.gnome.Terminal.ProfilesList").get_value("list")
-
             for index, item in enumerate(profilesList):
                 profile = Gio.Settings.new_with_path("org.gnome.Terminal.Legacy.Profile",
                                                      "/org/gnome/terminal/legacy/profiles:/:"+item+"/")
                 profileName = profile.get_string("visible-name")
 
                 entry3.append_text(profileName)
-                if profileName.decode('utf-8') == row[3]:
+                if profileName == row[3]:
                     entry3.set_active(index)
 
         else:
@@ -732,48 +716,45 @@ This involves loss of information, it is recommended to revert it.")
             check7.set_active(True)
 
         if row[0] == '__folder__':
-            table = Gtk.Table(1, 2, True,
-            margin_right=15, margin_bottom=15, margin_top=15)
-            table.attach(label1, 0, 1, 0, 1)
-            table.attach(entry1, 1, 2, 0, 1)
+            table = Gtk.Grid(margin_end=15, margin_bottom=15, margin_top=15)
+            table.set_row_spacing(6)
+            table.set_column_spacing(6)
+            table.attach(label1, 0, 0, 1, 1)
+            table.attach(entry1, 1, 0, 1, 1)
 
         if row[0] == '__item__':
-            table = Gtk.Table(4, 2, True,
-                margin_right=15, margin_bottom=15,
-                margin_top=15)
-            table.set_row_spacings(6)
-            table.set_col_spacings(6)
+            table = Gtk.Grid(margin_end=15, margin_bottom=15, margin_top=15)
+            table.set_row_spacing(6)
+            table.set_column_spacing(6)
 
-            table.attach(label1, 0, 1, 0, 1)
-            table.attach(entry1, 1, 2, 0, 1)
+            table.attach(label1, 0, 0, 1, 1)
+            table.attach(entry1, 1, 0, 1, 1)
 
-            table.attach(label2, 0, 1, 1, 2)
-            table.attach(entry2, 1, 2, 1, 2)
+            table.attach(label2, 0, 1, 1, 1)
+            table.attach(entry2, 1, 1, 1, 1)
 
-            table.attach(label3, 0, 1, 2, 3)
-            table.attach(entry3, 1, 2, 2, 3)
-            table.attach(label4, 0, 1, 3, 4)
-            table.attach(entry4, 1, 2, 3, 4)
+            table.attach(label3, 0, 2, 1, 1)
+            table.attach(entry3, 1, 2, 1, 1)
+            table.attach(label4, 0, 3, 1, 1)
+            table.attach(entry4, 1, 3, 1, 1)
 
         if row[0] == '__app__':
-            table = Gtk.Table(4, 2, True,
-                margin_right=15, margin_bottom=15,
-                margin_top=15)
-            table.set_row_spacings(6)
-            table.set_col_spacings(6)
+            table = Gtk.Grid(margin_end=15, margin_bottom=15, margin_top=15)
+            table.set_row_spacing(6)
+            table.set_column_spacing(6)
 
-            table.attach(label1, 0, 1, 0, 1)
-            table.attach(entry1, 1, 2, 0, 1)
+            table.attach(label1, 0, 0, 1, 1)
+            table.attach(entry1, 1, 0, 1, 1)
 
-            table.attach(label5, 0, 1, 1, 2)
-            table.attach(entry5, 1, 2, 1, 2)
-            table.attach(button5, 1, 2, 2, 3)
-            table.attach(check7, 1, 2, 3, 4)
+            table.attach(label5, 0, 1, 1, 1)
+            table.attach(entry5, 1, 1, 1, 1)
+            table.attach(button5, 1, 2, 1, 1)
+            table.attach(check7, 1, 3, 1, 1)
 
         box.add(table)
         dialog.show_all()
 
-        while 1:
+        while True:
             response = dialog.run()
             if response == Gtk.ResponseType.OK:
 
@@ -827,8 +808,11 @@ This involves loss of information, it is recommended to revert it.")
         if event.button == 1 and event.type == Gdk.EventType._2BUTTON_PRESS:
             model, current_iter = treeview.get_selection().get_selected()
 
+            if current_iter is None:
+                return
+
             # Root
-            if model.iter_parent(current_iter) == None:
+            if model.iter_parent(current_iter) is None:
                 return
 
             # Separator
@@ -852,11 +836,11 @@ This involves loss of information, it is recommended to revert it.")
 
             return True
 
-    def on_choose_file(self, widget, entry):
+    def on_choose_file(self, _widget, entry):
         dialog = Gtk.FileChooserDialog("Please choose a file", self,
             Gtk.FileChooserAction.OPEN,
-            (Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
-            Gtk.STOCK_OPEN, Gtk.ResponseType.OK))
+            ("_Cancel", Gtk.ResponseType.CANCEL,
+            "_Open", Gtk.ResponseType.OK))
 
         response = dialog.run()
         if response == Gtk.ResponseType.OK:

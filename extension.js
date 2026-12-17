@@ -1,5 +1,5 @@
-//   ConnectionManager 3 - Simple GUI app for Gnome 3 that provides a menu 
-//   for initiating SSH/Telnet/Custom Apps connections. 
+//   ConnectionManager 3 - Simple GUI app for Gnome 3 that provides a menu
+//   for initiating SSH/Telnet/Custom Apps connections.
 //   Copyright (C) 2011  Stefano Ciancio
 //
 //   This library is free software; you can redistribute it and/or
@@ -16,344 +16,225 @@
 //   License along with this library; if not, write to the Free Software
 //   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
-
-const St = imports.gi.St;
-const Gdk = imports.gi.Gdk;
-const GLib = imports.gi.GLib;
-const Gio = imports.gi.Gio;
-const Lang = imports.lang;
-const Shell = imports.gi.Shell;
-
-const Mainloop = imports.mainloop;
-const Signals = imports.signals;
-
-const Main = imports.ui.main;
-const PanelMenu = imports.ui.panelMenu;
-const PopupMenu = imports.ui.popupMenu;
-const Panel = imports.ui.panel;
-const Util = imports.misc.util;
-const ByteArray = imports.byteArray;
-const Me = imports.misc.extensionUtils.getCurrentExtension();
-
-const Gettext = imports.gettext.domain('gnome-shell-extensions');
-const _ = Gettext.gettext;
-
-let extensionPath;
-
-// Import Command Terminal Manager and Search class
-const CM = imports.misc.extensionUtils.getCurrentExtension();
-const Search = CM.imports.search;
-const Terminals = CM.imports.terminals;
-
-
-const ConnectionManager = new Lang.Class({
-    Name: 'ConnectionManager',
-    Extends: PanelMenu.Button,
-
-    _init: function() {
-
-        this.parent(1.0, "Connection Manager", false);
-
-        this._box = new St.BoxLayout();
-        
-//        this._icon = new St.Icon({
-//            style_class: 'system-status-icon'
-//        });
-//        this._icon.gicon = Gio.icon_new_for_string(Me.path + '/icons/' + DisabledIcon +'.svg');
-        
-        
-
-        this._icon = new St.Icon({ gicon: Gio.icon_new_for_string(Me.path + '/emblem-cm-symbolic.svg'),
-                                             icon_size: 15 });
-
-        this._bin = new St.Bin({child: this._icon});
-
-        this._box.add(this._bin);
-        this.actor.add_actor(this._box);
-        this.actor.add_style_class_name('panel-status-button');
-
-        let CMPrefs = CM.metadata;
-
-        this._configFile = GLib.build_filenamev([GLib.get_home_dir(), CMPrefs['sw_config']]);
-        this._prefFile = GLib.build_filenamev([extensionPath, CMPrefs['sw_bin']]) + " " + extensionPath;
-
-        // Search provider
-        this._searchProvider = null;
-        this._sshList = [];
-        this._searchProvider = new Search.SshSearchProvider('CONNECTION MANAGER');
-
-        if( typeof Main.overview.viewSelector === "object" &&
-            typeof Main.overview.viewSelector._searchResults === "object") {
-            if(typeof Main.overview.viewSelector._searchResults._registerProvider === "function") { //3.14
-                Main.overview.viewSelector._searchResults._registerProvider(this._searchProvider);
-            } else if(typeof Main.overview.viewSelector._searchResults._searchSystem === "object" &&
-                      typeof Main.overview.viewSelector._searchResults._searchSystem.addProvider === "function") { //3.12
-                Main.overview.viewSelector._searchResults._searchSystem.addProvider(this._searchProvider);
-            }
-        }
-
-        this._readConf();
-    },
-
-
-    _readConf: function () {
-
-        this.menu.removeAll();
-
-        // Rewrite _setOpenedSubMenu method to correctly open submenu
-        this.menu._setOpenedSubMenu = Lang.bind(this, function (submenu) {
-            this._openedSubMenu = submenu;
-        });
-        
-        this._sshList = [];
-
-        if (GLib.file_test(this._configFile, GLib.FileTest.EXISTS) ) {
-
-            let filedata = GLib.file_get_contents(this._configFile);
-            let jsondata = JSON.parse(ByteArray.toString(filedata[1]));
-            let root = jsondata['Root'];
-
-            // Global Settings
-            if (typeof(jsondata.Global) == 'undefined') {
-                jsondata.Global = '';
-            };
-
-            this._menu_open_tabs = !(/^false$/i.test(jsondata.Global.menu_open_tabs));
-            this._menu_open_windows = !(/^false$/i.test(jsondata.Global.menu_open_windows));
-            this._terminal = jsondata.Global.terminal;
-
-            // TerminalCommand class
-            if (this.TermCmd) {delete this.TermCmd; }
-            this.TermCmd = new Terminals.TerminalCommand(this._terminal);
-
-            this._readTree(root, this, "");
-
-        } else {
-            global.logError("CONNMGR: Error reading config file " + this._configFile);
-            let filedata = null
-        }
-
-        let menuSepPref = new PopupMenu.PopupSeparatorMenuItem();
-        this.menu.addMenuItem(menuSepPref, this.menu.length);
-
-        let menuPref = new PopupMenu.PopupMenuItem("Connection Manager Settings");
-        menuPref.connect('activate', Lang.bind(this, function() {
-            try {
-                Util.trySpawnCommandLine('python2 ' + this._prefFile);
-            } catch (e) {
-                Util.trySpawnCommandLine('python ' + this._prefFile);
-            }
-        }));
-        this.menu.addMenuItem(menuPref, this.menu.length+1);
-
-        // Update ssh name list
-        this._searchProvider._update(this._sshList);        
-    },
-
-
-    _readTree: function(node, parent, ident) {
-
-        let child, menuItem, menuSep, menuSub, icon, label,
-            menuItemAll, iconAll, menuSepAll, menuItemTabs, iconTabs, ident_prec;
-        let childHasItem = false, commandAll = new Array(), commandTab = new Array(), 
-            sshparamsTab = new Array(), itemnr = 0;
-
-        // For each child ... 
-        for (let i = 0; i < node.length; i++) {
-            child = node[i][0];
-            let command;
-            
-            if (child.hasOwnProperty('Type')) {
-
-                // Simple Item
-                if (child.Type == '__item__') {
-
-                    menuItem = new PopupMenu.PopupBaseMenuItem();
-                    
-                    icon = new St.Icon({icon_name: 'terminal',
-                            style_class: 'connmgr-icon' });
-                    menuItem.actor.add_child(icon);
-                    
-                    label = new St.Label({ text: ident+child.Name });
-                    menuItem.actor.add_child(label);
-
-                    // For each command ...
-                    this.TermCmd.resetEnv();
-                    this.TermCmd.setChild(child);
-                    command = this.TermCmd.createCmd();
-                    this.TermCmd.resetEnv();
-                    let [commandT, sshparamsT] = this.TermCmd.createTabCmd();
-
-                    menuItem.connect('activate', function() {
-                        Util.spawnCommandLine(command); 
-                    });
-                    parent.menu.addMenuItem(menuItem, i);
-
-                    childHasItem = true;
-                    if (this._menu_open_windows) { commandAll[itemnr] = command; }
-                    if (this._menu_open_tabs) { 
-                        commandTab[itemnr] = commandT; 
-                        sshparamsTab[itemnr] = sshparamsT; 
-                    }
-                    itemnr++;
-
-                    // Add ssh entry in search array
-                    this._sshList.push(
-                        {
-                            'type': child.Type,
-                            'terminal': this.TermCmd.get_terminal(),
-                            'name': child.Name+' - '+child.Host,
-                            'command': command
-                        }
-                    );
-                }
-
-                // Application Item
-                if (child.Type == '__app__') {
-
-                    menuItem = new PopupMenu.PopupBaseMenuItem();
-                    icon = new St.Icon({icon_name: 'gtk-execute',
-                            style_class: 'connmgr-icon' });
-                    menuItem.actor.add_child(icon);
-
-                    label = new St.Label({ text: ident+child.Name });
-                    menuItem.actor.add_child(label);
-
-                    // For each command ...
-                    this.TermCmd.resetEnv();
-                    this.TermCmd.setChild(child);
-                    command = this.TermCmd.createCmd();
-                    this.TermCmd.resetEnv();
-                    let [commandT, sshparamsT] = this.TermCmd.createTabCmd();
-
-                    menuItem.connect('activate', function() {
-                        Util.spawnCommandLine(command); 
-                    });
-                    parent.menu.addMenuItem(menuItem, i);
-
-                    childHasItem = true;
-                    if (this._menu_open_windows) { commandAll[itemnr] = command; }
-                    if (this._menu_open_tabs) {
-                        commandTab[itemnr] = commandT;
-                        sshparamsTab[itemnr] = sshparamsT; 
-                    }
-                    itemnr++;
-
-                    // Add ssh entry in search array
-                    this._sshList.push(
-                        {
-                            'type': child.Type,
-                            'terminal': this.TermCmd.get_terminal(),
-                            'name': child.Name+' - '+child.Host,
-                            'command': command
-                        }
-
-                    );
-                }
-
-                // Separator
-                if (child.Type == '__sep__') {
-                    parent.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(), i);
-                }
-                
-                // Folder
-                if (child.Type == '__folder__') {
-
-                    menuSub = new PopupMenu.PopupSubMenuMenuItem(ident+child.Name);
-                    parent.menu.addMenuItem(menuSub);
-                    
-                    ident_prec = ident;
-                    this._readTree(child.Children, menuSub, ident+"  ");
-
-                }
-            }
-        }
-
-        let position = 0;
-        if (childHasItem) {
-
-            if (( this._menu_open_windows) && (this.TermCmd.supportWindows()) ){
-                menuItemAll = new PopupMenu.PopupBaseMenuItem();
-                iconAll = new St.Icon({icon_name: 'fileopen',
-                                style_class: 'connmgr-icon' });
-                menuItemAll.actor.add_child(iconAll);
-
-                label = new St.Label({ text: ident+"Open all windows" });
-                menuItemAll.actor.add_child(label);
-                
-                parent.menu.addMenuItem(menuItemAll, position);
-                position += 1;
-                menuItemAll.connect('activate', function() { 
-                    for (let c = 0; c < commandAll.length; c++) {
-                        Util.spawnCommandLine(commandAll[c]);
-                    }
-                });
-            }
-
-            if ( (this._menu_open_tabs) && (this.TermCmd.supportTabs()) ) {
-                menuItemTabs = new PopupMenu.PopupBaseMenuItem();
-                iconTabs = new St.Icon({icon_name: 'fileopen',
-                                style_class: 'connmgr-icon' });
-                menuItemTabs.actor.add_child(iconTabs);
-
-                label = new St.Label({ text: ident+"Open all as tabs" });
-                menuItemTabs.actor.add_child(label);
-
-                parent.menu.addMenuItem(menuItemTabs, position);
-                position += 1;
-
-                let term = this.TermCmd.get_terminal();
-
-                menuItemTabs.connect('activate', function() { 
-                    // Generate command to open all commandTab items in a single tabbed gnome-terminal
-                    let mycommand='';
-
-                    for (let c = 0; c < commandTab.length; c++) {
-                        mycommand += commandTab[c]+' ';
-                    }
-
-                    Util.spawnCommandLine(' sh -c '+JSON.stringify(sshparamsTab[0]+' '+term+' '+mycommand)+' &');
-                });
-            }
-
-            menuSepAll = new PopupMenu.PopupSeparatorMenuItem();
-            parent.menu.addMenuItem(menuSepAll, position);
-
-        }
-        ident = ident_prec;
-    },
-
-});
-
-
-let cm;
-
-function enable() {
-    cm = new ConnectionManager();
-    
-    let _children_length = Main.panel._rightBox.get_n_children();
-    Main.panel.addToStatusArea("connectionmanager", cm, _children_length - 2, "right");
-    
-    let file = Gio.file_new_for_path(cm._configFile);
-    cm.monitor = file.monitor(Gio.FileMonitorFlags.NONE, null);
-    cm.monitor.connect('changed', Lang.bind(cm, cm._readConf));
+import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+import GObject from 'gi://GObject';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as Util from 'resource:///org/gnome/shell/misc/util.js';
+import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+import {SearchProvider} from './search.js';
+import {createTerminal} from './terminals.js';
+
+// Delay before reloading the configuration after the file changed, so that
+// a save that emits several events causes a single reload.
+const RELOAD_DELAY_MS = 300;
+
+function runShell(command) {
+    Util.spawn(['sh', '-c', command]);
 }
 
-function disable() {
-    if(cm._searchProvider!=null) {
-        Main.overview.removeSearchProvider(cm._searchProvider);
-        cm._searchProvider = null;
+const ConnectionManager = GObject.registerClass(
+class ConnectionManager extends PanelMenu.Button {
+    _init(extension, onEntriesChanged) {
+        super._init(0.5, 'Connection Manager', false);
+
+        this._extension = extension;
+        this._onEntriesChanged = onEntriesChanged;
+
+        const icon = new St.Icon({
+            gicon: Gio.icon_new_for_string(`${extension.path}/emblem-cm-symbolic.svg`),
+            style_class: 'system-status-icon',
+        });
+        this.add_child(icon);
+
+        // Folders are nested submenus. PopupMenu closes the open submenu
+        // when another one opens, which would close a folder when one of
+        // its subfolders is opened, so let submenus stay open.
+        this.menu._setOpenedSubMenu = () => {};
+
+        const {metadata} = extension;
+        this.configFile = GLib.build_filenamev([GLib.get_home_dir(), metadata['sw_config']]);
+        this._prefsBin = GLib.build_filenamev([extension.path, metadata['sw_bin']]);
+
+        this.readConf();
     }
 
-    cm.monitor.cancel();
-    cm.destroy();
+    readConf() {
+        this.menu.removeAll();
+        const entries = [];
+        let searchEnabled = true;
+
+        try {
+            const [, contents] = GLib.file_get_contents(this.configFile);
+            const jsondata = JSON.parse(new TextDecoder('utf-8').decode(contents));
+            const settings = jsondata.Global ?? {};
+
+            this._menuOpenTabs = !/^false$/i.test(settings.menu_open_tabs);
+            this._menuOpenWindows = !/^false$/i.test(settings.menu_open_windows);
+            searchEnabled = !/^true$/i.test(settings.search_disabled);
+            this._terminal = createTerminal(settings.terminal);
+
+            this._readTree(jsondata.Root ?? [], this.menu, '', entries);
+        } catch (e) {
+            if (e.matches?.(GLib.FileError, GLib.FileError.NOENT))
+                console.warn(`CONNMGR: Config file not found: ${this.configFile}`);
+            else
+                console.error(`CONNMGR: Error reading config file ${this.configFile}: ${e}`);
+        }
+
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        const prefsItem = new PopupMenu.PopupMenuItem(_('Connection Manager Settings'));
+        prefsItem.connect('activate', () => {
+            Util.spawn(['python3', this._prefsBin, this._extension.path]);
+        });
+        this.menu.addMenuItem(prefsItem);
+
+        this._onEntriesChanged(entries, searchEnabled);
+    }
+
+    _addItem(menu, iconName, text, callback, position) {
+        const item = new PopupMenu.PopupBaseMenuItem();
+        item.add_child(new St.Icon({
+            icon_name: iconName,
+            style_class: 'popup-menu-icon connmgr-icon',
+        }));
+        item.add_child(new St.Label({text, y_align: Clutter.ActorAlign.CENTER}));
+        item.connect('activate', callback);
+        menu.addMenuItem(item, position);
+        return item;
+    }
+
+    _readTree(node, menu, indent, entries) {
+        const windowCmds = [];
+        const tabArgs = [];
+
+        for (const [child] of node) {
+            switch (child?.Type) {
+            case '__item__':
+            case '__app__': {
+                const command = this._terminal.createCmd(child);
+                const iconName = child.Type === '__item__'
+                    ? 'utilities-terminal-symbolic'
+                    : 'system-run-symbolic';
+
+                const run = () => runShell(command);
+                this._addItem(menu, iconName, indent + child.Name, run);
+
+                windowCmds.push(command);
+                const tab = this._terminal.createTabArgs(child);
+                if (tab)
+                    tabArgs.push(tab);
+
+                entries.push({
+                    type: child.Type,
+                    terminal: this._terminal.binary,
+                    name: child.Name,
+                    description: child.Host,
+                    run,
+                });
+                break;
+            }
+            case '__sep__':
+                menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+                break;
+            case '__folder__': {
+                const sub = new PopupMenu.PopupSubMenuMenuItem(indent + child.Name);
+                menu.addMenuItem(sub);
+                this._readTree(child.Children ?? [], sub.menu, `${indent}  `, entries);
+                break;
+            }
+            }
+        }
+
+        if (windowCmds.length === 0)
+            return;
+
+        let position = 0;
+
+        if (this._menuOpenWindows && this._terminal.supportsWindows) {
+            this._addItem(menu, 'window-new-symbolic', `${indent}${_('Open all windows')}`,
+                () => windowCmds.forEach(runShell), position++);
+        }
+
+        if (this._menuOpenTabs && this._terminal.supportsTabs && tabArgs.length > 0) {
+            const command = this._terminal.createTabsCmd(tabArgs);
+            this._addItem(menu, 'tab-new-symbolic', `${indent}${_('Open all as tabs')}`,
+                () => runShell(command), position++);
+        }
+
+        if (position > 0)
+            menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(), position);
+    }
+});
+
+export default class ConnectionManagerExtension extends Extension {
+    enable() {
+        this._searchProvider = null;
+
+        this._button = new ConnectionManager(this,
+            (entries, enabled) => this._updateSearch(entries, enabled));
+        Main.panel.addToStatusArea(this.uuid, this._button);
+
+        const file = Gio.File.new_for_path(this._button.configFile);
+        this._monitor = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
+        this._monitorId = this._monitor.connect('changed', () => this._scheduleReload());
+    }
+
+    _updateSearch(entries, enabled) {
+        if (!enabled) {
+            this._removeSearch();
+            return;
+        }
+
+        // GNOME Shell keeps the destroyed results display on a provider
+        // after removeProvider(), so a removed provider can't be added
+        // again: always register a new one.
+        if (!this._searchProvider) {
+            this._searchProvider = new SearchProvider(this);
+            Main.overview.searchController.addProvider(this._searchProvider);
+        }
+        this._searchProvider.setEntries(entries);
+    }
+
+    _removeSearch() {
+        if (!this._searchProvider)
+            return;
+        Main.overview.searchController.removeProvider(this._searchProvider);
+        this._searchProvider = null;
+    }
+
+    _scheduleReload() {
+        if (this._reloadId)
+            GLib.source_remove(this._reloadId);
+        this._reloadId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RELOAD_DELAY_MS, () => {
+            this._reloadId = 0;
+            this._button.readConf();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    disable() {
+        if (this._reloadId) {
+            GLib.source_remove(this._reloadId);
+            this._reloadId = 0;
+        }
+
+        if (this._monitor) {
+            this._monitor.disconnect(this._monitorId);
+            this._monitor.cancel();
+            this._monitor = null;
+        }
+
+        this._removeSearch();
+
+        this._button?.destroy();
+        this._button = null;
+    }
 }
-
-function init(extensionMeta) {
-    extensionPath = extensionMeta.path;
-    
-    let theme = imports.gi.Gtk.IconTheme.get_default();
-    theme.append_search_path(extensionPath);
-
-}
-

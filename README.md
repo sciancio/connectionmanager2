@@ -1,3 +1,10 @@
+Connection Manager for GNOME 46
+=========================
+
+Connection Manager was written by [Stefano Ciancio](https://github.com/sciancio) as a copy of [sshmenu](http://sshmenu.sourceforge.net/) from GNOME 2. Sadly, he lost interest in maintaining the extension after GNOME 3.32 on May 2019. Other maintainers have continued to provide updates to this extension over the years. 
+
+This repository includes branches supporting GNOME pre-45, 45, 46.
+
 What is Connection Manager
 ========================
 
@@ -59,5 +66,25 @@ You can find other info:
 * [License](https://github.com/sciancio/connectionmanager/wiki/License)
 
 
+Testing
+========================
+$ dbus-run-session -- gnome-shell --nested --wayland 
 
+
+Adding a terminal
+========================
+
+If it works like an existing one, it's a single entry in terminals.json.
+If it needs a new command format, also write a JS class and add it to TYPES.
+
+
+Notes
+========================
+
+**Please set your terminal in preferences again after the update.**
+The configuration now stores the terminal by name (e.g. `"tilix"`) instead of
+by its position in a list. An old setting is not carried over: until you choose
+your terminal again, connections open in GNOME Terminal.
+if you already use GNOME Terminal you have to switch to an other termninal and
+back to GNOME Terminal to update the config.
 
